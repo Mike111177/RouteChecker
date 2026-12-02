@@ -373,7 +373,9 @@
   let heatError = $state("");
   let hoverPoint = $state<{ lat: number; lon: number } | null>(null);
   let heatRun = 0;
-  const HEAT_CHUNK = 100;
+  // Cells per request. The backend batches its own lookups, so this mostly sets
+  // how often the preview updates while a heatmap loads.
+  const HEAT_CHUNK = 300;
 
   const visited = $derived(destinations.filter((d) => d.visits?.count));
 
@@ -450,7 +452,9 @@
     const outdated =
       data.mode !== mode ||
       visited.some((d) => commutes[d.id] !== null && !data.destinationIds.includes(d.id));
-    return { grid, values, image: heatImage(grid, values), excluded, outdated };
+    // Quick previews while cells arrive; the full-quality drawing once at the end.
+    const image = heatImage(grid, values, heatProgress !== null);
+    return { grid, values, image, excluded, outdated };
   });
 
   const hoverValue = $derived.by(() => {

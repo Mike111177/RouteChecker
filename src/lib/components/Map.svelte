@@ -281,8 +281,8 @@
     stroke: #fff;
   }
   .map :global(.heat-image) {
-    /* Keep the band edges sharp */
-    image-rendering: pixelated;
+    /* Blend between the image's pixels when zoomed in, so band edges stay smooth. */
+    image-rendering: auto;
   }
   .map :global(.best-spot) {
     border: 3px solid #fff;
