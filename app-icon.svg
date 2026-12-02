@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- RouteChecker app icon. Regenerate the platform icons with: npm run tauri icon app-icon.svg -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#26313d"/>
+      <stop offset="1" stop-color="#11171d"/>
+    </linearGradient>
+    <linearGradient id="route" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#2f80ed"/>
+      <stop offset="1" stop-color="#56b3ff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Dark tile, like the app's dark theme -->
+  <rect x="48" y="48" width="928" height="928" rx="208" fill="url(#bg)"/>
+  <!-- A faint light edge, so the tile stands out on a dark taskbar or dock -->
+  <rect x="56" y="56" width="912" height="912" rx="200" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="16"/>
+
+  <!-- Faint map grid -->
+  <g stroke="#ffffff" stroke-opacity="0.06" stroke-width="10">
+    <path d="M48 320H976M48 560H976M48 800H976M320 48V976M560 48V976M800 48V976"/>
+  </g>
+
+  <!-- The route: an outline first, so it stands out on the grid -->
+  <path d="M300 724 C 300 560, 500 600, 540 470 S 690 330, 700 300"
+        fill="none" stroke="#11171d" stroke-width="124" stroke-linecap="round"/>
+  <path d="M300 724 C 300 560, 500 600, 540 470 S 690 330, 700 300"
+        fill="none" stroke="url(#route)" stroke-width="84" stroke-linecap="round"/>
+
+  <!-- Start: the app's square start marker -->
+  <rect x="196" y="620" width="208" height="208" rx="48" fill="#ffffff"/>
+  <rect x="258" y="682" width="84" height="84" rx="18" fill="#11171d"/>
+
+  <!-- Destination pin -->
+  <path d="M700 132 C 610 132, 548 198, 548 282 C 548 382, 700 520, 700 520 C 700 520, 852 382, 852 282 C 852 198, 790 132, 700 132 Z"
+        fill="#f46d43" stroke="#11171d" stroke-width="20" stroke-linejoin="round"/>
+  <circle cx="700" cy="282" r="56" fill="#ffffff"/>
+</svg>
