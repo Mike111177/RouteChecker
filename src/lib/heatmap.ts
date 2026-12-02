@@ -217,6 +217,65 @@ export function opacityOf(value: number, breaks: number[]): number {
   return Math.max(MIN_OPACITY, 1 - past * (1 - MIN_OPACITY));
 }
 
+/** The heatmap fades out over this many cells at its edges and around gaps. */
+export const FEATHER_CELLS = 1.5;
+
+/** 0 to 1, easing in and out, for a fade without a visible start or end. */
+const smooth = (t: number) => {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+};
+
+/**
+ * For each cell: how far its centre is from the nearest cell without a value
+ * (a lake, or no route), in cells, up to a little past the feather width.
+ * Cells without a value are 0.
+ */
+export function gapDistances(cols: number, rows: number, scores: (number | null)[]): number[] {
+  const gaps: [number, number][] = [];
+  scores.forEach((v, index) => {
+    if (v === null) gaps.push([index % cols, Math.floor(index / cols)]);
+  });
+  const cap = FEATHER_CELLS + 1;
+  return scores.map((v, index) => {
+    if (v === null) return 0;
+    const i = index % cols;
+    const j = Math.floor(index / cols);
+    let nearest = cap;
+    for (const [gi, gj] of gaps) {
+      // Measured to the gap cell's near side, not its centre.
+      nearest = Math.min(nearest, Math.hypot(gi - i, gj - j) - 0.5);
+    }
+    return nearest;
+  });
+}
+
+/**
+ * How much of a point to show, for a soft edge: 1 well inside the heatmap,
+ * easing to 0 at the edge of its area and at gaps. gx and gy are in cells,
+ * measured from the centre of cell (0, 0).
+ */
+export function featherAt(
+  gx: number,
+  gy: number,
+  cols: number,
+  rows: number,
+  gap: (i: number, j: number) => number,
+): number {
+  const toEdge = Math.min(gx + 0.5, cols - 0.5 - gx, gy + 0.5, rows - 0.5 - gy);
+  // Distance to a gap, blended between the four nearest cell centres.
+  const i = Math.floor(gx);
+  const j = Math.floor(gy);
+  const fx = gx - i;
+  const fy = gy - j;
+  const toGap =
+    gap(i, j) * (1 - fx) * (1 - fy) +
+    gap(i + 1, j) * fx * (1 - fy) +
+    gap(i, j + 1) * (1 - fx) * fy +
+    gap(i + 1, j + 1) * fx * fy;
+  return smooth(Math.min(toEdge, toGap) / FEATHER_CELLS);
+}
+
 export function heatImage(grid: Grid, scores: (number | null)[]): HeatImage | null {
   const known = scores.filter((v): v is number => v !== null).sort((a, b) => a - b);
   if (!known.length) return null;
@@ -227,6 +286,11 @@ export function heatImage(grid: Grid, scores: (number | null)[]): HeatImage | nu
   const height = rows * UPSCALE;
   const at = (i: number, j: number) =>
     i < 0 || j < 0 || i >= cols || j >= rows ? null : scores[j * cols + i];
+  const gaps = gapDistances(cols, rows, scores);
+  // Past the edge of the area, use the nearest cell inside: the edge itself
+  // is faded separately, by the distance to it.
+  const gap = (i: number, j: number) =>
+    gaps[Math.min(rows - 1, Math.max(0, j)) * cols + Math.min(cols - 1, Math.max(0, i))];
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -262,7 +326,8 @@ export function heatImage(grid: Grid, scores: (number | null)[]): HeatImage | nu
       }
       const value = weight ? sum / weight : own;
       const [r, g, b] = BAND_RGB[bandOf(value, breaks)];
-      image.data.set([r, g, b, Math.round(255 * opacityOf(value, breaks))], (y * width + x) * 4);
+      const alpha = opacityOf(value, breaks) * featherAt(gx, gy, cols, rows, gap);
+      image.data.set([r, g, b, Math.round(255 * alpha)], (y * width + x) * 4);
     }
   }
   context.putImageData(image, 0, 0);
