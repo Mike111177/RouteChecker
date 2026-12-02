@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDuration, labelOf, letterOf } from "$lib/format";
+  import { formatDelta, formatDuration, formatShort, labelOf, letterOf } from "$lib/format";
   import { BAND_COLOURS } from "$lib/heatmap";
   import { isReady, type Score } from "$lib/score";
   import type { Destination, Period, Start, Times } from "$lib/types";
@@ -11,10 +11,20 @@
     scores: Record<string, Score>;
     activeStartId: string | null;
     bestStartId: string | null;
+    /** When traffic is on: each place's departure, such as "Tue 8 AM", by id */
+    departures: Record<string, string> | null;
     onselect: (id: string) => void;
   }
-  let { starts, destinations, timesFor, scores, activeStartId, bestStartId, onselect }: Props =
-    $props();
+  let {
+    starts,
+    destinations,
+    timesFor,
+    scores,
+    activeStartId,
+    bestStartId,
+    departures,
+    onselect,
+  }: Props = $props();
 
   const periodShort: Record<Period, string> = { week: "wk", month: "mo", year: "yr" };
 
@@ -28,6 +38,9 @@
         return x === y ? a.index - b.index : x - y;
       }),
   );
+
+  // Whether any time shown has traffic, from TomTom.
+  const anyTraffic = $derived(rows.some((r) => r.score?.withTraffic));
 
   // Places that count towards the score first.
   const columns = $derived([
@@ -64,6 +77,7 @@
 </script>
 
 <div class="wrap">
+  <div class="sized">
   <table>
     <thead>
       <tr>
@@ -74,6 +88,7 @@
             {labelOf(d)}
             <span class="muted">
               {d.visits?.count ? `${d.visits.count}×/${periodShort[d.visits.per]}` : "not counted"}
+              {#if departures?.[d.id]}· {departures[d.id]}{/if}
             </span>
           </th>
         {/each}
@@ -106,9 +121,16 @@
             {#if !score || score.waiting}
               <span class="muted">…</span>
             {:else if score.counted}
-              <strong>{formatDuration(score.seconds)}</strong>
+              <strong title={formatDuration(score.seconds)}>{formatShort(score.seconds)}</strong>
               {#if score.unreachable.length}
                 <span class="muted" title={`No route to ${score.unreachable.join(", ")}`}>*</span>
+              {/if}
+              {#if score.withTraffic}
+                <span
+                  class="delta"
+                  title={`Without traffic: ${formatDuration(score.noTrafficSeconds)}`}
+                  >{formatDelta(score.seconds - score.noTrafficSeconds)}</span
+                >
               {/if}
             {:else}
               <span class="muted">–</span>
@@ -126,7 +148,12 @@
               style:color={cellShade?.color}
             >
               {#if commute}
-                {formatDuration(commute.durationS)}
+                {formatShort(commute.durationS)}
+                {#if commute.noTrafficS !== undefined}
+                  <span class="delta" title={`Without traffic: ${formatDuration(commute.noTrafficS)}`}
+                    >{formatDelta(commute.durationS - commute.noTrafficS)}</span
+                  >
+                {/if}
               {:else if commute === null}
                 <span class="muted">No route</span>
               {:else}
@@ -138,22 +165,37 @@
       {/each}
     </tbody>
   </table>
-  <p class="muted note">
+  <!-- A short legend under the table, wrapping at the table's width. -->
+  <ul class="legend muted">
     {#if starts.length > 1}
-      <span class="key">
-        {#each BAND_COLOURS as colour (colour)}<i style:background={colour}></i>{/each}
-      </span>
-      Each column compares the starts: green is the lowest, red the highest.
+      <li>
+        Lowest
+        <span class="key">
+          {#each BAND_COLOURS as colour (colour)}<i style:background={colour}></i>{/each}
+        </span>
+        Highest, in each column
+      </li>
     {/if}
-    One-way times. Weekly travel counts each visit there and back.
-    {#if rows.some((r) => r.score?.unreachable.length)}* Some places have no route and are not counted.{/if}
-  </p>
+    <li>One-way times · weekly travel is there and back</li>
+    {#if anyTraffic}
+      <li>
+        <span class="source-tag">TomTom traffic</span>
+        <b class="legend-delta">+N</b> is what traffic adds · hover a time for it without
+      </li>
+    {/if}
+    {#if rows.some((r) => r.score?.unreachable.length)}
+      <li>* Some places have no route and are not counted</li>
+    {/if}
+  </ul>
+  </div>
 </div>
 
 <style>
   .wrap {
     height: 100%;
     overflow: auto;
+    /* Lets the legend measure the visible width (100cqw). */
+    container-type: inline-size;
   }
   /* Sized to its content, not stretched across the window, so columns stay close. */
   table {
@@ -163,17 +205,18 @@
   }
   th,
   td {
-    padding: 6px 10px;
+    padding: 3px 8px;
     border-bottom: 1px solid var(--border);
     text-align: left;
     white-space: nowrap;
+    font-size: 13px;
   }
   /* Every time column the same width, wrapping long place names in the header. */
   th.num,
   td.num {
-    width: 96px;
-    min-width: 96px;
-    max-width: 96px;
+    width: 92px;
+    min-width: 92px;
+    max-width: 92px;
   }
   thead th.num {
     white-space: normal;
@@ -270,18 +313,66 @@
   tr.active > td.shaded {
     background-image: none;
   }
+  /* Sized to the table, so the legend below wraps at the table's width. */
+  .sized {
+    display: inline-flex;
+    flex-direction: column;
+  }
+  .legend {
+    /* As wide as the table or the visible panel, whichever is narrower,
+       without widening either, and staying in view when the table scrolls. */
+    position: sticky;
+    left: 0;
+    width: 0;
+    min-width: min(100%, 100cqw);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    margin: 0;
+    padding: 6px 10px 8px;
+    list-style: none;
+    font-size: 11px;
+  }
+  .legend li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
   .key {
     display: inline-flex;
     gap: 1px;
-    margin-right: 6px;
-    vertical-align: -1px;
   }
   .key i {
     width: 10px;
     height: 10px;
   }
-  .note {
-    margin: 8px 12px;
-    font-size: 12px;
+  .key i:first-child {
+    border-radius: 2px 0 0 2px;
+  }
+  .key i:last-child {
+    border-radius: 0 2px 2px 0;
+  }
+  .legend-delta {
+    color: var(--warning);
+  }
+  /* What traffic adds, beside the time, in the cell's text colour. */
+  .delta {
+    margin-left: 3px;
+    font-size: 10px;
+    font-weight: 600;
+    opacity: 0.85;
+  }
+  td:not(.shaded) .delta {
+    color: var(--warning);
+  }
+  .source-tag {
+    padding: 0 5px;
+    border: 1px solid var(--warning);
+    border-radius: 4px;
+    color: var(--warning);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
   }
 </style>

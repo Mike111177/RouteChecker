@@ -50,6 +50,8 @@ pub struct ApiClient {
     pub osrm: Service,
     /// Route requests to routing.openstreetmap.de
     pub fossgis_route: Service,
+    /// TomTom, with the user's own key: its free plan allows a few requests a second.
+    pub tomtom: Service,
     /// Table requests to routing.openstreetmap.de: it serves about one per 10 seconds.
     pub fossgis_table: Service,
 }
@@ -66,6 +68,7 @@ impl ApiClient {
             osrm: Service::new(one_per_second),
             fossgis_route: Service::new(one_per_second),
             fossgis_table: Service::new(Duration::from_millis(10_500)),
+            tomtom: Service::new(Duration::from_millis(250)),
         })
     }
 

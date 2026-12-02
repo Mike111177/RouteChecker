@@ -73,6 +73,17 @@ every time it fetches for 90 days (`commutes.json` in the app's cache folder).
 If you distribute a build, set your own `USER_AGENT` in `src-tauri/src/http.rs`,
 and for heavy use run your own servers or use a paid provider.
 
+### Traffic (optional)
+
+Add a free [TomTom](https://developer.tomtom.com/) API key under **Traffic** in
+the sidebar to include typical traffic in driving times, for a Tuesday at a
+departure time you choose. It is used only for driving times from your starts to
+your places and their route lines: the heatmap, cycling and walking stay without
+traffic. The key is kept in the system credential store, and the app stops at
+19,000 requests a month, under TomTom's free 20,000, then shows times without
+traffic until the next month. Check TomTom's terms for how its results may be
+used and stored.
+
 ## Testing without touching your saved places
 
 Build with a separate identifier and output folder. The test build gets its

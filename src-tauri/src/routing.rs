@@ -43,8 +43,8 @@ impl Mode {
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct Point {
-    lat: f64,
-    lon: f64,
+    pub(crate) lat: f64,
+    pub(crate) lon: f64,
 }
 
 impl Point {
@@ -69,10 +69,13 @@ pub fn validate(points: &[Point]) -> Result<(), String> {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Commute {
-    duration_s: f64,
-    distance_m: f64,
+    pub(crate) duration_s: f64,
+    pub(crate) distance_m: f64,
     /// How far the worse of the two ends is from the road the router snapped it to.
-    snap_m: f64,
+    pub(crate) snap_m: f64,
+    /// For times with traffic: the same route's time without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) no_traffic_s: Option<f64>,
 }
 
 /// One entry of a time table.
@@ -134,6 +137,7 @@ impl TableResponse {
                                 duration_s,
                                 distance_m,
                                 snap_m,
+                                no_traffic_s: None,
                             }
                         }))
                     })
@@ -170,6 +174,7 @@ impl RouteResponse {
                 .iter()
                 .map(|w| w.distance)
                 .fold(0.0, f64::max),
+            no_traffic_s: None,
         };
         (commute.snap_m <= MAX_SNAP_M).then_some(commute)
     }
@@ -295,6 +300,7 @@ mod tests {
             duration_s,
             distance_m,
             snap_m,
+            no_traffic_s: None,
         }
     }
 

@@ -3,7 +3,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { labelOf, letterOf, type Units } from "./format";
 import type { Score } from "./score";
-import type { Destination, Mode, Start, Times } from "./types";
+import type { Destination, Start, Times } from "./types";
 
 type Cell = string | number | null;
 
@@ -20,22 +20,26 @@ function field(value: Cell): string {
 
 export function toCsv(rows: Cell[][]): string {
   // The byte order mark makes Excel read the file as UTF-8.
-  return "﻿" + rows.map((row) => row.map(field).join(",")).join("\r\n") + "\r\n";
+  return "\uFEFF" + rows.map((row) => row.map(field).join(",")).join("\r\n") + "\r\n";
 }
 
 const minutes = (seconds: number) => Math.round((seconds / 60) * 10) / 10;
 
-const modeNames: Record<Mode, string> = { car: "driving", bike: "cycling", foot: "walking" };
 
 export function compareRows(
   starts: Start[],
   destinations: Destination[],
   timesFor: (start: Start) => Times,
   scores: Record<string, Score>,
-  mode: Mode,
+  /** "driving with typical traffic, Tuesday 8:00 am" */
+  modeLabel: string,
   units: Units,
+  /** With traffic: each place's departure, such as "Tue 8 AM", by id */
+  departures: Record<string, string> | null = null,
 ): Cell[][] {
   const perUnit = units === "mi" ? 1609.344 : 1000;
+  // With TomTom traffic, each time also gets its value without traffic.
+  const traffic = starts.some((s) => scores[s.id]?.withTraffic);
   const header: Cell[] = [
     "Start",
     "Letter",
@@ -44,12 +48,16 @@ export function compareRows(
     "Longitude",
     "Mode",
     "Weekly travel (min)",
+    ...(traffic ? ["Weekly travel without traffic (min)"] : []),
     "Places counted",
     "Places with no route",
   ];
   for (const d of destinations) {
     const often = d.visits?.count ? `${d.visits.count}x per ${d.visits.per}` : "not counted";
-    header.push(`${labelOf(d)} (${often}): one way (min)`, `${labelOf(d)}: distance (${units})`);
+    const leave = departures?.[d.id] ? `, leave ${departures[d.id]}` : "";
+    header.push(`${labelOf(d)} (${often}${leave}): one way (min)`);
+    if (traffic) header.push(`${labelOf(d)}: without traffic (min)`);
+    header.push(`${labelOf(d)}: distance (${units})`);
   }
 
   const rows = starts.map((start, i) => {
@@ -61,17 +69,19 @@ export function compareRows(
       start.address || start.name,
       start.lat,
       start.lon,
-      modeNames[mode],
+      modeLabel,
       score?.counted ? minutes(score.seconds) : null,
+      ...(traffic ? [score?.counted ? minutes(score.noTrafficSeconds) : null] : []),
       score?.counted ?? 0,
       score?.unreachable.join("; ") ?? "",
     ];
     for (const d of destinations) {
       const commute = times[d.id];
-      row.push(
-        commute ? minutes(commute.durationS) : null,
-        commute ? Math.round((commute.distanceM / perUnit) * 10) / 10 : null,
-      );
+      row.push(commute ? minutes(commute.durationS) : null);
+      if (traffic) {
+        row.push(commute ? minutes(commute.noTrafficS ?? commute.durationS) : null);
+      }
+      row.push(commute ? Math.round((commute.distanceM / perUnit) * 10) / 10 : null);
     }
     return row;
   });

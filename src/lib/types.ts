@@ -19,6 +19,8 @@ export interface Destination extends Place {
   visits?: Visits;
   /** Index into the palette in colors.ts */
   color: number;
+  /** When the user usually leaves for it, for traffic. Unset uses the default. */
+  departure?: { day: number; time: string };
 }
 
 export type Line = [number, number][];
@@ -32,12 +34,13 @@ export interface Visits {
 
 export type Mode = "car" | "bike" | "foot";
 
-export type View = "single" | "compare";
 
 export interface Commute {
   durationS: number;
   distanceM: number;
   snapM: number;
+  /** For times with traffic (from TomTom): the same route's time without it. */
+  noTrafficS?: number;
 }
 
 /** Times from one start, by destination id. Missing means not known yet. */

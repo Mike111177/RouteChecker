@@ -1,10 +1,11 @@
 //! Commands callable from the frontend with `invoke`.
 
 use crate::{
-    commutes::{Channel, Commutes},
+    commutes::{Channel, Commutes, Matrix, Traffic},
     geocoding::{self, Place},
     http::ApiClient,
-    routing::{self, Commute, Mode, Point},
+    routing::{Mode, Point},
+    tomtom::{Status, TomTom},
 };
 use tauri::State;
 
@@ -25,18 +26,31 @@ pub async fn reverse_geocode(
     geocoding::reverse(&client, lat, lon).await
 }
 
-/// One row per origin, one entry per destination, `None` where there is no route.
+/// Times from every origin to every destination. `traffic` asks for typical
+/// traffic from TomTom, one departure per destination; it is only used for
+/// driving on the list channel.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn commute_matrix(
     client: State<'_, ApiClient>,
     commutes: State<'_, Commutes>,
+    tomtom: State<'_, TomTom>,
     origins: Vec<Point>,
     destinations: Vec<Point>,
     mode: Mode,
     channel: Channel,
-) -> Result<Vec<Vec<Option<Commute>>>, String> {
+    traffic: Option<Vec<Traffic>>,
+) -> Result<Matrix, String> {
     commutes
-        .matrix(&client, &origins, &destinations, mode, channel)
+        .matrix(
+            &client,
+            &tomtom,
+            &origins,
+            &destinations,
+            mode,
+            channel,
+            traffic.as_deref(),
+        )
         .await
 }
 
@@ -55,9 +69,37 @@ pub fn clear_cache(commutes: State<'_, Commutes>) -> Result<(), String> {
 #[tauri::command]
 pub async fn route_geometry(
     client: State<'_, ApiClient>,
+    commutes: State<'_, Commutes>,
+    tomtom: State<'_, TomTom>,
     from: Point,
     to: Point,
     mode: Mode,
+    traffic: Option<Traffic>,
 ) -> Result<Vec<[f64; 2]>, String> {
-    routing::geometry(&client, from, to, mode).await
+    commutes
+        .geometry(&client, &tomtom, from, to, mode, traffic.as_ref())
+        .await
+}
+
+/// Whether a TomTom key is saved, and this month's use of it. Never the key itself.
+#[tauri::command]
+pub fn tomtom_status(tomtom: State<'_, TomTom>) -> Status {
+    tomtom.status()
+}
+
+/// Checks a key with one short request, then saves it. `None` removes the saved key.
+#[tauri::command]
+pub async fn set_tomtom_key(
+    client: State<'_, ApiClient>,
+    tomtom: State<'_, TomTom>,
+    key: Option<String>,
+) -> Result<Status, String> {
+    match key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        Some(key) => {
+            tomtom.check_key(&client, key).await?;
+            tomtom.store_key(Some(key))?;
+        }
+        None => tomtom.store_key(None)?,
+    }
+    Ok(tomtom.status())
 }

@@ -18,6 +18,8 @@
     /** Quickest first */
     routes: { id: string; line: Line }[];
     heat: HeatImage | null;
+    /** Route lines are TomTom routes with traffic */
+    trafficRoutes: boolean;
     /** Whether start pins can be dragged */
     editable: boolean;
     onpick: (lat: number, lon: number) => void;
@@ -35,6 +37,7 @@
     selectedId,
     routes,
     heat,
+    trafficRoutes,
     editable,
     onpick,
     onmovestart,
@@ -163,7 +166,10 @@
         // A click on a route must not also count as a click on the map.
         bubblingMouseEvents: false,
       })
-        .bindTooltip(text(labelOf(destination)), { sticky: true })
+        .bindTooltip(
+          text(labelOf(destination) + (trafficRoutes ? " · TomTom route, typical traffic" : "")),
+          { sticky: true },
+        )
         .on("click", () => onselect(id))
         .addTo(lines);
     }

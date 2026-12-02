@@ -27,7 +27,13 @@ export function formatShort(seconds: number): string {
   return formatDuration(seconds).replace(" min", "m").replace(" h", "h");
 }
 
-export type Units ="km" | "mi";
+/** What traffic adds: "+5m", "+1h 5m", "−2m", or "+0m" under half a minute. */
+export function formatDelta(seconds: number): string {
+  if (Math.abs(seconds) < 30) return "+0m";
+  return (seconds < 0 ? "−" : "+") + formatShort(Math.abs(seconds));
+}
+
+export type Units = "km" | "mi";
 
 export function formatDistance(metres: number, units: Units): string {
   const value = metres / (units === "mi" ? 1609.344 : 1000);
