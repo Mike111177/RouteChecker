@@ -39,18 +39,20 @@
           class="band"
           class:current={hoverBand === k}
           style:background={colour}
-          title={`${formatDuration(breaks[k])} to ${formatDuration(breaks[k + 1])} a week`}
+          title={k === BAND_COLOURS.length - 1
+            ? `${formatDuration(breaks[k])} or more a week`
+            : `${formatDuration(breaks[k])} to ${formatDuration(breaks[k + 1])} a week`}
         ></div>
       {/each}
     </div>
     <div class="ticks">
       {#each [0, 2, 4, 6, 8] as k (k)}
-        <span>{short(breaks[k])}</span>
+        <span>{short(breaks[k])}{k === 8 ? "+" : ""}</span>
       {/each}
     </div>
     <div class="ends muted">
       <span>Least travel</span>
-      <span>Most</span>
+      <span>Much more</span>
     </div>
     <div class="here" aria-live="polite">
       {#if hover}

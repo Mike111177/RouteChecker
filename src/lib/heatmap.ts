@@ -171,14 +171,39 @@ export function bandOf(value: number, breaks: number[]): number {
   return k;
 }
 
+/** Spots up to this many times the best value get the scale's detail. */
+const FOCUS_RATIO = 1.5;
+/** ...or at least this share of the area, the best part, if that reaches further. */
+const FOCUS_SHARE = 0.25;
+
+/**
+ * Band edges: band k covers breaks[k] to breaks[k + 1]. The colours are spread
+ * over the competitive spots, so the far outskirts, often several times the
+ * best value, do not use up most of the colours. Everything past that shares
+ * the last band.
+ */
+export function bandBreaks(sorted: number[]): number[] {
+  const best = sorted[0];
+  const cutoff = Math.max(
+    best * FOCUS_RATIO,
+    sorted[Math.floor((sorted.length - 1) * FOCUS_SHARE)],
+  );
+  const focus = sorted.filter((v) => v <= cutoff);
+  const n = BAND_COLOURS.length;
+  // Each band covers an equal share of the focus area, so every colour is used there.
+  const breaks = Array.from(
+    { length: n },
+    (_, k) => focus[Math.min(focus.length - 1, Math.round((k / n) * (focus.length - 1)))],
+  );
+  // The last edge is the focus limit; the legend shows it with a "+".
+  breaks.push(focus[focus.length - 1]);
+  return breaks;
+}
+
 export function heatImage(grid: Grid, scores: (number | null)[]): HeatImage | null {
   const known = scores.filter((v): v is number => v !== null).sort((a, b) => a - b);
   if (!known.length) return null;
-  // Each band covers an equal share of the area, so every colour is used.
-  const n = BAND_COLOURS.length;
-  const breaks = Array.from({ length: n + 1 }, (_, k) =>
-    known[Math.min(known.length - 1, Math.round((k / n) * (known.length - 1)))],
-  );
+  const breaks = bandBreaks(known);
 
   const { cols, rows } = grid;
   const width = cols * UPSCALE;
