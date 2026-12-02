@@ -18,6 +18,8 @@ services, so it needs no API keys.
 - **Heatmap** of weekly travel across the area around your places, to find the
   spots with the least.
 - **CSV export** of the comparison for spreadsheets.
+- **Export and import** all your starts and places as a file, to back them up or
+  move them to another computer. Importing replaces what you have, after a warning.
 - Nicknames, saved places, and times cached on disk so the free servers are
   asked about each trip only once.
 
@@ -92,6 +94,11 @@ own data and cache folders, and does not overwrite the app you use:
 ```sh
 CARGO_TARGET_DIR=target-test npm run tauri build -- --no-bundle --debug --config '{"identifier":"com.routechecker.test"}'
 ```
+
+## Releasing
+
+See [RELEASING.md](RELEASING.md). Notes for AI coding agents are in
+[AGENTS.md](AGENTS.md).
 
 ## License
 
