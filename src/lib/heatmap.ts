@@ -154,8 +154,21 @@ const BAND_RGB = BAND_COLOURS.map((hex) => {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 });
 
-/** Each map cell is drawn this many pixels wide, so band edges follow smooth contours. */
-const UPSCALE = 10;
+/**
+ * Pixels per map cell in the heatmap image: as many as keep the image within
+ * about 2000 pixels, up to 32, so band edges follow smooth contours even when
+ * zoomed in.
+ */
+export const pixelsPerCell = (cols: number, rows: number) =>
+  Math.max(10, Math.min(32, Math.floor(2048 / Math.max(cols, rows))));
+
+/** Sample positions within each pixel, for antialiasing (a 2 x 2 grid). */
+const SUBSAMPLES: [number, number][] = [
+  [0.25, 0.25],
+  [0.75, 0.25],
+  [0.25, 0.75],
+  [0.75, 0.75],
+];
 
 export interface HeatImage {
   url: string;
@@ -282,8 +295,9 @@ export function heatImage(grid: Grid, scores: (number | null)[]): HeatImage | nu
   const breaks = bandBreaks(known);
 
   const { cols, rows } = grid;
-  const width = cols * UPSCALE;
-  const height = rows * UPSCALE;
+  const scale = pixelsPerCell(cols, rows);
+  const width = cols * scale;
+  const height = rows * scale;
   const at = (i: number, j: number) =>
     i < 0 || j < 0 || i >= cols || j >= rows ? null : scores[j * cols + i];
   const gaps = gapDistances(cols, rows, scores);
@@ -292,42 +306,64 @@ export function heatImage(grid: Grid, scores: (number | null)[]): HeatImage | nu
   const gap = (i: number, j: number) =>
     gaps[Math.min(rows - 1, Math.max(0, j)) * cols + Math.min(cols - 1, Math.max(0, i))];
 
+  /** The colour and opacity at a point, in cells from the centre of cell (0, 0). */
+  function sample(gx: number, gy: number): [number, number, number, number] {
+    // Its own cell must have a value; neighbours without one are left out of the blend.
+    const own = at(Math.round(gx), Math.round(gy));
+    if (own === null) return [0, 0, 0, 0];
+    const i = Math.floor(gx);
+    const j = Math.floor(gy);
+    const fx = gx - i;
+    const fy = gy - j;
+    let sum = 0;
+    let weight = 0;
+    for (const [di, dj, w] of [
+      [0, 0, (1 - fx) * (1 - fy)],
+      [1, 0, fx * (1 - fy)],
+      [0, 1, (1 - fx) * fy],
+      [1, 1, fx * fy],
+    ] as const) {
+      const v = at(i + di, j + dj);
+      if (v !== null) {
+        sum += v * w;
+        weight += w;
+      }
+    }
+    const value = weight ? sum / weight : own;
+    const [r, g, b] = BAND_RGB[bandOf(value, breaks)];
+    return [r, g, b, opacityOf(value, breaks) * featherAt(gx, gy, cols, rows, gap)];
+  }
+
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext("2d")!;
   const image = context.createImageData(width, height);
   for (let y = 0; y < height; y++) {
-    // Canvas rows run top-down, the grid runs south to north. Positions are
-    // measured from cell centres so the value can be blended between them.
-    const gy = rows - (y + 0.5) / UPSCALE - 0.5;
-    const j = Math.floor(gy);
-    const fy = gy - j;
     for (let x = 0; x < width; x++) {
-      const gx = (x + 0.5) / UPSCALE - 0.5;
-      const i = Math.floor(gx);
-      const fx = gx - i;
-      // Own cell must have a value; neighbours without one are left out of the blend.
-      const own = at(Math.round(gx), Math.round(gy));
-      if (own === null) continue;
-      let sum = 0;
-      let weight = 0;
-      for (const [di, dj, w] of [
-        [0, 0, (1 - fx) * (1 - fy)],
-        [1, 0, fx * (1 - fy)],
-        [0, 1, (1 - fx) * fy],
-        [1, 1, fx * fy],
-      ] as const) {
-        const v = at(i + di, j + dj);
-        if (v !== null) {
-          sum += v * w;
-          weight += w;
-        }
+      // Antialiasing: average several samples within the pixel, so a pixel on
+      // a band edge gets a mix of the two colours instead of a hard step.
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (const [ox, oy] of SUBSAMPLES) {
+        // Canvas rows run top-down, the grid runs south to north.
+        const [sr, sg, sb, sa] = sample(
+          (x + ox) / scale - 0.5,
+          rows - (y + oy) / scale - 0.5,
+        );
+        // Weighted by opacity, so a transparent sample adds no colour.
+        r += sr * sa;
+        g += sg * sa;
+        b += sb * sa;
+        a += sa;
       }
-      const value = weight ? sum / weight : own;
-      const [r, g, b] = BAND_RGB[bandOf(value, breaks)];
-      const alpha = opacityOf(value, breaks) * featherAt(gx, gy, cols, rows, gap);
-      image.data.set([r, g, b, Math.round(255 * alpha)], (y * width + x) * 4);
+      if (a === 0) continue;
+      image.data.set(
+        [r / a, g / a, b / a, Math.round((255 * a) / SUBSAMPLES.length)],
+        (y * width + x) * 4,
+      );
     }
   }
   context.putImageData(image, 0, 0);
