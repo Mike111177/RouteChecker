@@ -1,0 +1,243 @@
+// A grid of possible starts around the user's places, scored by weekly travel.
+import { WEEKS_PER, weeklySeconds } from "./format";
+import type { Commute, Destination, Mode } from "./types";
+
+export interface Bounds {
+  west: number;
+  east: number;
+  south: number;
+  north: number;
+}
+
+export interface Grid {
+  /** Edges of cell (0, 0), on a fixed lattice so the same cells recur when panning */
+  west: number;
+  south: number;
+  lonStep: number;
+  latStep: number;
+  cols: number;
+  rows: number;
+  /** Cell centres, row by row from the south-west */
+  points: { lat: number; lon: number }[];
+}
+
+/** Widest area worth scoring: nobody commutes daily across more than this. */
+const MAX_SPAN_KM: Record<Mode, number> = { car: 120, bike: 40, foot: 16 };
+const KM_PER_DEGREE = 111.32;
+
+/**
+ * The area to score: around the starts and the places that count, padded a
+ * little. If they spread wider than is sensible for the mode, the area centres
+ * on where the user goes most often, weighted by visits.
+ */
+export function heatArea(
+  starts: { lat: number; lon: number }[],
+  places: { lat: number; lon: number; weight: number }[],
+  mode: Mode,
+): Bounds | null {
+  const points = [...starts, ...places];
+  if (!points.length) return null;
+  const lats = points.map((p) => p.lat);
+  const lons = points.map((p) => p.lon);
+  let south = Math.min(...lats);
+  let north = Math.max(...lats);
+  let west = Math.min(...lons);
+  let east = Math.max(...lons);
+
+  const midLat = (south + north) / 2;
+  const kmPerLon = KM_PER_DEGREE * Math.max(0.1, Math.cos((midLat * Math.PI) / 180));
+  const maxLat = MAX_SPAN_KM[mode] / KM_PER_DEGREE;
+  const maxLon = MAX_SPAN_KM[mode] / kmPerLon;
+
+  // Pad by a fifth, and at least 3 km, so the best spot is not cut off at an edge.
+  const padLat = Math.max((north - south) * 0.2, 3 / KM_PER_DEGREE);
+  const padLon = Math.max((east - west) * 0.2, 3 / kmPerLon);
+  south -= padLat;
+  north += padLat;
+  west -= padLon;
+  east += padLon;
+
+  if (north - south > maxLat || east - west > maxLon) {
+    const weighted = places.length ? places : points.map((p) => ({ ...p, weight: 1 }));
+    const total = weighted.reduce((sum, p) => sum + p.weight, 0) || 1;
+    const lat = weighted.reduce((sum, p) => sum + p.lat * p.weight, 0) / total;
+    const lon = weighted.reduce((sum, p) => sum + p.lon * p.weight, 0) / total;
+    if (north - south > maxLat) [south, north] = [lat - maxLat / 2, lat + maxLat / 2];
+    if (east - west > maxLon) [west, east] = [lon - maxLon / 2, lon + maxLon / 2];
+  }
+  return {
+    south: Math.max(-85, south),
+    north: Math.min(85, north),
+    west: Math.max(-180, west),
+    east: Math.min(180, east),
+  };
+}
+
+const STEPS = [0.0025, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2];
+const MAX_COLS = 28;
+const MAX_ROWS = 36;
+
+const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
+
+export function gridFor(view: Bounds): Grid {
+  const centre = (view.south + view.north) / 2;
+  // Roughly square cells, with a factor that only changes every few degrees of latitude.
+  const squash = Math.max(0.1, Math.round(Math.cos((centre * Math.PI) / 180) * 10) / 10);
+  const fits = (step: number) =>
+    (view.east - view.west) / step <= MAX_COLS &&
+    (view.north - view.south) / (step * squash) <= MAX_ROWS;
+  const lonStep = STEPS.find(fits) ?? STEPS[STEPS.length - 1];
+  const latStep = lonStep * squash;
+
+  const i0 = Math.floor(view.west / lonStep);
+  const j0 = Math.floor(view.south / latStep);
+  const cols = Math.ceil(view.east / lonStep) - i0;
+  const rows = Math.ceil(view.north / latStep) - j0;
+  const points = [];
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      points.push({
+        lat: round6((j0 + j + 0.5) * latStep),
+        lon: round6((i0 + i + 0.5) * lonStep),
+      });
+    }
+  }
+  return { west: i0 * lonStep, south: j0 * latStep, lonStep, latStep, cols, rows, points };
+}
+
+export function cellAt(grid: Grid, lat: number, lon: number): number | null {
+  const i = Math.floor((lon - grid.west) / grid.lonStep);
+  const j = Math.floor((lat - grid.south) / grid.latStep);
+  if (i < 0 || j < 0 || i >= grid.cols || j >= grid.rows) return null;
+  return j * grid.cols + i;
+}
+
+/**
+ * Weekly travel from each cell, or null where it is unknown: off the road
+ * network (lakes, parks) or with no route to a place.
+ */
+export function cellScores(
+  grid: Grid,
+  destinations: Destination[],
+  rows: ((Commute | null)[] | undefined)[],
+): (number | null)[] {
+  const cellMetres = grid.lonStep * 111_320 * Math.cos(((grid.south + grid.rows * grid.latStep / 2) * Math.PI) / 180);
+  // A cell counts if the router found a road within reach of its centre.
+  const maxSnap = Math.max(300, 0.6 * cellMetres);
+  return rows.map((row) => {
+    if (!row) return null;
+    let total = 0;
+    for (let k = 0; k < destinations.length; k++) {
+      const commute = row[k];
+      if (!commute || commute.snapM > maxSnap) return null;
+      total += weeklySeconds(commute.durationS, destinations[k].visits);
+    }
+    return total;
+  });
+}
+
+/** Visits per week, used to weight where the heatmap centres. */
+export const visitsPerWeek = (d: Destination) =>
+  d.visits ? d.visits.count / WEEKS_PER[d.visits.per] : 0;
+
+/**
+ * Eight bands from green (least travel) through yellow to red (most): the
+ * ColorBrewer RdYlGn scale, its darkest green lightened a touch so table text
+ * on it stays readable. Red and green are hard to tell apart for some
+ * colour-blind readers, so the legend and table also show the times.
+ */
+export const BAND_COLOURS = [
+  "#20a055", "#66bd63", "#a6d96a", "#d9ef8b", "#fee08b", "#fdae61", "#f46d43", "#d73027",
+];
+const BAND_RGB = BAND_COLOURS.map((hex) => {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+});
+
+/** Each map cell is drawn this many pixels wide, so band edges follow smooth contours. */
+const UPSCALE = 10;
+
+export interface HeatImage {
+  url: string;
+  bounds: [[number, number], [number, number]];
+  /** Band edges: band k covers breaks[k] to breaks[k + 1] */
+  breaks: number[];
+  best: { lat: number; lon: number; seconds: number } | null;
+}
+
+export function bandOf(value: number, breaks: number[]): number {
+  let k = 0;
+  while (k < BAND_COLOURS.length - 1 && value >= breaks[k + 1]) k++;
+  return k;
+}
+
+export function heatImage(grid: Grid, scores: (number | null)[]): HeatImage | null {
+  const known = scores.filter((v): v is number => v !== null).sort((a, b) => a - b);
+  if (!known.length) return null;
+  // Each band covers an equal share of the area, so every colour is used.
+  const n = BAND_COLOURS.length;
+  const breaks = Array.from({ length: n + 1 }, (_, k) =>
+    known[Math.min(known.length - 1, Math.round((k / n) * (known.length - 1)))],
+  );
+
+  const { cols, rows } = grid;
+  const width = cols * UPSCALE;
+  const height = rows * UPSCALE;
+  const at = (i: number, j: number) =>
+    i < 0 || j < 0 || i >= cols || j >= rows ? null : scores[j * cols + i];
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d")!;
+  const image = context.createImageData(width, height);
+  for (let y = 0; y < height; y++) {
+    // Canvas rows run top-down, the grid runs south to north. Positions are
+    // measured from cell centres so the value can be blended between them.
+    const gy = rows - (y + 0.5) / UPSCALE - 0.5;
+    const j = Math.floor(gy);
+    const fy = gy - j;
+    for (let x = 0; x < width; x++) {
+      const gx = (x + 0.5) / UPSCALE - 0.5;
+      const i = Math.floor(gx);
+      const fx = gx - i;
+      // Own cell must have a value; neighbours without one are left out of the blend.
+      const own = at(Math.round(gx), Math.round(gy));
+      if (own === null) continue;
+      let sum = 0;
+      let weight = 0;
+      for (const [di, dj, w] of [
+        [0, 0, (1 - fx) * (1 - fy)],
+        [1, 0, fx * (1 - fy)],
+        [0, 1, (1 - fx) * fy],
+        [1, 1, fx * fy],
+      ] as const) {
+        const v = at(i + di, j + dj);
+        if (v !== null) {
+          sum += v * w;
+          weight += w;
+        }
+      }
+      const [r, g, b] = BAND_RGB[bandOf(weight ? sum / weight : own, breaks)];
+      image.data.set([r, g, b, 255], (y * width + x) * 4);
+    }
+  }
+  context.putImageData(image, 0, 0);
+
+  let best: HeatImage["best"] = null;
+  scores.forEach((value, index) => {
+    if (value !== null && (!best || value < best.seconds)) {
+      best = { ...grid.points[index], seconds: value };
+    }
+  });
+
+  return {
+    url: canvas.toDataURL(),
+    bounds: [
+      [grid.south, grid.west],
+      [grid.south + rows * grid.latStep, grid.west + cols * grid.lonStep],
+    ],
+    breaks,
+    best,
+  };
+}
