@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatDuration } from "$lib/format";
-  import { BAND_COLOURS, bandOf } from "$lib/heatmap";
+  import { BAND_COLOURS, bandOf, MIN_OPACITY } from "$lib/heatmap";
 
   interface Props {
     modeName: string;
@@ -35,12 +35,15 @@
   {#if breaks}
     <div class="bands">
       {#each BAND_COLOURS as colour, k (colour)}
+        <!-- The last band fades out, as the worst areas do on the map. -->
         <div
           class="band"
           class:current={hoverBand === k}
-          style:background={colour}
+          style:background={k === BAND_COLOURS.length - 1
+            ? `linear-gradient(to right, ${colour}, color-mix(in srgb, ${colour} ${MIN_OPACITY * 100}%, transparent))`
+            : colour}
           title={k === BAND_COLOURS.length - 1
-            ? `${formatDuration(breaks[k])} or more a week`
+            ? `${formatDuration(breaks[k])} or more a week, fading the worse it gets`
             : `${formatDuration(breaks[k])} to ${formatDuration(breaks[k + 1])} a week`}
         ></div>
       {/each}
@@ -52,7 +55,7 @@
     </div>
     <div class="ends muted">
       <span>Least travel</span>
-      <span>Much more</span>
+      <span>Worse fades out</span>
     </div>
     <div class="here" aria-live="polite">
       {#if hover}

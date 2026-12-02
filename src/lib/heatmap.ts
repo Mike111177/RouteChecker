@@ -200,6 +200,23 @@ export function bandBreaks(sorted: number[]): number[] {
   return breaks;
 }
 
+/** How faint the worst spots get, so they still show as bad. */
+export const MIN_OPACITY = 0.1;
+/** The fade is complete this far past the scale's last edge (0.5 = at 1.5 times it). */
+const FADE_SPAN = 0.5;
+
+/**
+ * Spots within the scale are solid. Past its last edge they fade out, the
+ * worse the fainter, reaching MIN_OPACITY at 1.5 times that edge, so the
+ * really bad areas recede and the map shows through.
+ */
+export function opacityOf(value: number, breaks: number[]): number {
+  const edge = breaks[breaks.length - 1];
+  if (value <= edge) return 1;
+  const past = (value - edge) / (edge * FADE_SPAN);
+  return Math.max(MIN_OPACITY, 1 - past * (1 - MIN_OPACITY));
+}
+
 export function heatImage(grid: Grid, scores: (number | null)[]): HeatImage | null {
   const known = scores.filter((v): v is number => v !== null).sort((a, b) => a - b);
   if (!known.length) return null;
@@ -243,8 +260,9 @@ export function heatImage(grid: Grid, scores: (number | null)[]): HeatImage | nu
           weight += w;
         }
       }
-      const [r, g, b] = BAND_RGB[bandOf(weight ? sum / weight : own, breaks)];
-      image.data.set([r, g, b, 255], (y * width + x) * 4);
+      const value = weight ? sum / weight : own;
+      const [r, g, b] = BAND_RGB[bandOf(value, breaks)];
+      image.data.set([r, g, b, Math.round(255 * opacityOf(value, breaks))], (y * width + x) * 4);
     }
   }
   context.putImageData(image, 0, 0);
