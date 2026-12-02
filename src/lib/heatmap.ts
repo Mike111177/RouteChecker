@@ -289,84 +289,200 @@ export function featherAt(
   return smooth(Math.min(toEdge, toGap) / FEATHER_CELLS);
 }
 
-export function heatImage(grid: Grid, scores: (number | null)[]): HeatImage | null {
+/**
+ * The heatmap's pixels, RGBA, `scale` pixels per cell, rows top-down.
+ *
+ * With `antialias`, pixels on a band edge average four samples so the edge
+ * blends; the rest, where a single sample gives the same colour, use one.
+ * Without, one sample per pixel, for a quick preview.
+ *
+ * This runs over a million samples per drawing, so it reads from flat number
+ * arrays and creates nothing in its loops. Each sample matches `bandOf`,
+ * `opacityOf` and `featherAt`.
+ */
+export function renderPixels(
+  cols: number,
+  rows: number,
+  scores: (number | null)[],
+  breaks: number[],
+  scale: number,
+  antialias = true,
+): Uint8ClampedArray<ArrayBuffer> {
+  const width = cols * scale;
+  const height = rows * scale;
+  const cells = cols * rows;
+  // NaN marks cells without a value.
+  const values = new Float64Array(cells);
+  for (let k = 0; k < cells; k++) values[k] = scores[k] ?? NaN;
+  const gaps = Float64Array.from(gapDistances(cols, rows, scores));
+  const bands = BAND_COLOURS.length;
+  const edge = breaks[breaks.length - 1];
+  const pixels = new Uint8ClampedArray(width * height * 4);
+
+  // A sample's result, kept in variables so taking one creates nothing.
+  let sampleBand = -1;
+  let sampleAlpha = 0;
+
+  const gapAt = (i: number, j: number) =>
+    gaps[(j < 0 ? 0 : j >= rows ? rows - 1 : j) * cols + (i < 0 ? 0 : i >= cols ? cols - 1 : i)];
+
+  /** Samples the point (x, y) in canvas pixels; band -1 where there is no value. */
+  const sample = (x: number, y: number) => {
+    // Canvas rows run top-down, the grid runs south to north.
+    const gx = x / scale - 0.5;
+    const gy = rows - y / scale - 0.5;
+    sampleBand = -1;
+    sampleAlpha = 0;
+    // Its own cell must have a value; neighbours without one are left out of the blend.
+    const ci = Math.round(gx);
+    const cj = Math.round(gy);
+    if (ci < 0 || cj < 0 || ci >= cols || cj >= rows) return;
+    const own = values[cj * cols + ci];
+    if (own !== own) return;
+    const i = Math.floor(gx);
+    const j = Math.floor(gy);
+    const fx = gx - i;
+    const fy = gy - j;
+    const inI0 = i >= 0 && i < cols;
+    const inI1 = i + 1 < cols;
+    const inJ0 = j >= 0 && j < rows;
+    const inJ1 = j + 1 < rows;
+    let sum = 0;
+    let weight = 0;
+    let w: number;
+    let v: number;
+    if (inI0 && inJ0 && (v = values[j * cols + i]) === v) {
+      w = (1 - fx) * (1 - fy);
+      sum += v * w;
+      weight += w;
+    }
+    if (inI1 && inJ0 && (v = values[j * cols + i + 1]) === v) {
+      w = fx * (1 - fy);
+      sum += v * w;
+      weight += w;
+    }
+    if (inI0 && inJ1 && (v = values[(j + 1) * cols + i]) === v) {
+      w = (1 - fx) * fy;
+      sum += v * w;
+      weight += w;
+    }
+    if (inI1 && inJ1 && (v = values[(j + 1) * cols + i + 1]) === v) {
+      w = fx * fy;
+      sum += v * w;
+      weight += w;
+    }
+    const value = weight ? sum / weight : own;
+
+    let band = 0;
+    while (band < bands - 1 && value >= breaks[band + 1]) band++;
+
+    // Past the scale's last edge, fade out (as opacityOf).
+    let opacity = 1;
+    if (value > edge) {
+      const past = (value - edge) / (edge * FADE_SPAN);
+      opacity = Math.max(MIN_OPACITY, 1 - past * (1 - MIN_OPACITY));
+    }
+    // Soft edges at the area's border and at gaps (as featherAt).
+    const toEdge = Math.min(gx + 0.5, cols - 0.5 - gx, gy + 0.5, rows - 0.5 - gy);
+    const toGap =
+      gapAt(i, j) * (1 - fx) * (1 - fy) +
+      gapAt(i + 1, j) * fx * (1 - fy) +
+      gapAt(i, j + 1) * (1 - fx) * fy +
+      gapAt(i + 1, j + 1) * fx * fy;
+    sampleBand = band;
+    sampleAlpha = opacity * smooth(Math.min(toEdge, toGap) / FEATHER_CELLS);
+  };
+
+  // First, one sample at each pixel's centre.
+  const centreBand = new Int8Array(width * height);
+  const centreAlpha = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      sample(x + 0.5, y + 0.5);
+      centreBand[y * width + x] = sampleBand;
+      centreAlpha[y * width + x] = sampleAlpha;
+    }
+  }
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const k = y * width + x;
+      const band = centreBand[k];
+      // A band edge (or the edge of the data) runs through or next to this
+      // pixel if a neighbour's band differs: only then is more sampling needed.
+      const onEdge =
+        antialias &&
+        ((x > 0 && centreBand[k - 1] !== band) ||
+          (x < width - 1 && centreBand[k + 1] !== band) ||
+          (y > 0 && centreBand[k - width] !== band) ||
+          (y < height - 1 && centreBand[k + width] !== band));
+      const p = k * 4;
+      if (!onEdge) {
+        if (band < 0) continue;
+        const colour = BAND_RGB[band];
+        pixels[p] = colour[0];
+        pixels[p + 1] = colour[1];
+        pixels[p + 2] = colour[2];
+        pixels[p + 3] = Math.round(255 * centreAlpha[k]);
+        continue;
+      }
+      // Antialiasing: average four samples, weighted by opacity so a
+      // transparent sample adds no colour.
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let s = 0; s < SUBSAMPLES.length; s++) {
+        sample(x + SUBSAMPLES[s][0], y + SUBSAMPLES[s][1]);
+        if (sampleBand < 0) continue;
+        const colour = BAND_RGB[sampleBand];
+        r += colour[0] * sampleAlpha;
+        g += colour[1] * sampleAlpha;
+        b += colour[2] * sampleAlpha;
+        a += sampleAlpha;
+      }
+      if (a === 0) continue;
+      pixels[p] = r / a;
+      pixels[p + 1] = g / a;
+      pixels[p + 2] = b / a;
+      pixels[p + 3] = Math.round((255 * a) / SUBSAMPLES.length);
+    }
+  }
+  return pixels;
+}
+
+/** Pixels per cell for previews while a heatmap is still loading. */
+const PREVIEW_PIXELS_PER_CELL = 8;
+
+/**
+ * The heatmap as an image. A `preview`, drawn while cells are still arriving,
+ * is coarser and not antialiased, so it takes a few milliseconds.
+ */
+export function heatImage(
+  grid: Grid,
+  scores: (number | null)[],
+  preview = false,
+): HeatImage | null {
   const known = scores.filter((v): v is number => v !== null).sort((a, b) => a - b);
   if (!known.length) return null;
   const breaks = bandBreaks(known);
 
   const { cols, rows } = grid;
-  const scale = pixelsPerCell(cols, rows);
-  const width = cols * scale;
-  const height = rows * scale;
-  const at = (i: number, j: number) =>
-    i < 0 || j < 0 || i >= cols || j >= rows ? null : scores[j * cols + i];
-  const gaps = gapDistances(cols, rows, scores);
-  // Past the edge of the area, use the nearest cell inside: the edge itself
-  // is faded separately, by the distance to it.
-  const gap = (i: number, j: number) =>
-    gaps[Math.min(rows - 1, Math.max(0, j)) * cols + Math.min(cols - 1, Math.max(0, i))];
-
-  /** The colour and opacity at a point, in cells from the centre of cell (0, 0). */
-  function sample(gx: number, gy: number): [number, number, number, number] {
-    // Its own cell must have a value; neighbours without one are left out of the blend.
-    const own = at(Math.round(gx), Math.round(gy));
-    if (own === null) return [0, 0, 0, 0];
-    const i = Math.floor(gx);
-    const j = Math.floor(gy);
-    const fx = gx - i;
-    const fy = gy - j;
-    let sum = 0;
-    let weight = 0;
-    for (const [di, dj, w] of [
-      [0, 0, (1 - fx) * (1 - fy)],
-      [1, 0, fx * (1 - fy)],
-      [0, 1, (1 - fx) * fy],
-      [1, 1, fx * fy],
-    ] as const) {
-      const v = at(i + di, j + dj);
-      if (v !== null) {
-        sum += v * w;
-        weight += w;
-      }
-    }
-    const value = weight ? sum / weight : own;
-    const [r, g, b] = BAND_RGB[bandOf(value, breaks)];
-    return [r, g, b, opacityOf(value, breaks) * featherAt(gx, gy, cols, rows, gap)];
-  }
-
+  const scale = preview ? PREVIEW_PIXELS_PER_CELL : pixelsPerCell(cols, rows);
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d")!;
-  const image = context.createImageData(width, height);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      // Antialiasing: average several samples within the pixel, so a pixel on
-      // a band edge gets a mix of the two colours instead of a hard step.
-      let r = 0;
-      let g = 0;
-      let b = 0;
-      let a = 0;
-      for (const [ox, oy] of SUBSAMPLES) {
-        // Canvas rows run top-down, the grid runs south to north.
-        const [sr, sg, sb, sa] = sample(
-          (x + ox) / scale - 0.5,
-          rows - (y + oy) / scale - 0.5,
-        );
-        // Weighted by opacity, so a transparent sample adds no colour.
-        r += sr * sa;
-        g += sg * sa;
-        b += sb * sa;
-        a += sa;
-      }
-      if (a === 0) continue;
-      image.data.set(
-        [r / a, g / a, b / a, Math.round((255 * a) / SUBSAMPLES.length)],
-        (y * width + x) * 4,
-      );
-    }
-  }
-  context.putImageData(image, 0, 0);
+  canvas.width = cols * scale;
+  canvas.height = rows * scale;
+  canvas
+    .getContext("2d")!
+    .putImageData(
+      new ImageData(
+        renderPixels(cols, rows, scores, breaks, scale, !preview),
+        canvas.width,
+        canvas.height,
+      ),
+      0,
+      0,
+    );
 
   let best: HeatImage["best"] = null;
   scores.forEach((value, index) => {
