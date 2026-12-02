@@ -293,4 +293,66 @@
   .map :global(.best-label) {
     font-weight: 600;
   }
+
+  /* Dark map, following the app's theme. OpenStreetMap has no dark tiles, so
+     the tiles alone are inverted and their hues turned back (water stays blue,
+     parks green). Routes, pins and the heatmap are in other panes and keep
+     their true colours. */
+  @media (prefers-color-scheme: dark) {
+    .map :global(.leaflet-container) {
+      background: #1b2128;
+    }
+    .map :global(.leaflet-tile-pane) {
+      filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9) saturate(0.7);
+    }
+    .map :global(.route-casing) {
+      stroke: #1b2128;
+    }
+    .map :global(.leaflet-bar a) {
+      background: #262e37;
+      border-color: #3a4550;
+      color: #e8edf2;
+    }
+    .map :global(.leaflet-bar a:hover) {
+      background: #323c47;
+    }
+    .map :global(.leaflet-control-attribution) {
+      background: rgb(27 33 40 / 80%);
+      color: #a3b0bd;
+    }
+    .map :global(.leaflet-control-attribution a) {
+      color: #6db1ff;
+    }
+    .map :global(.leaflet-tooltip) {
+      background: #262e37;
+      border-color: #3a4550;
+      color: #e8edf2;
+      box-shadow: 0 1px 4px rgb(0 0 0 / 50%);
+    }
+    .map :global(.leaflet-tooltip-top::before) {
+      border-top-color: #262e37;
+    }
+    .map :global(.leaflet-tooltip-right::before) {
+      border-right-color: #262e37;
+    }
+    .map :global(.leaflet-tooltip-left::before) {
+      border-left-color: #262e37;
+    }
+    .map :global(.start-label) {
+      color: #e8edf2;
+    }
+    /* The lowest start's label stands out light on the dark map. */
+    .map :global(.start-label.best) {
+      background: #e8edf2;
+      border-color: #e8edf2;
+      color: #16202b;
+    }
+    .map :global(.start-label.best::before) {
+      border-top-color: #e8edf2;
+    }
+    .map :global(.pin.start.active) {
+      outline-color: #1b2128;
+      box-shadow: 0 0 0 5px #e8edf2;
+    }
+  }
 </style>
