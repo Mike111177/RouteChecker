@@ -37,6 +37,8 @@
   import { compareRows, saveCsv } from "$lib/csv";
   import { loadSaved, save } from "$lib/storage";
   import TrafficSettings from "$lib/components/TrafficSettings.svelte";
+  import LocationsTransfer from "$lib/components/LocationsTransfer.svelte";
+  import type { Locations } from "$lib/locations-file";
   import {
     DAYS,
     DEFAULT_DAY,
@@ -622,6 +624,22 @@
     }
   }
 
+  /** Replaces every start and place with imported ones. */
+  function applyImport(imported: Locations) {
+    starts = imported.starts;
+    destinations = imported.destinations;
+    activeStartId = imported.activeStartId;
+    selectedId = null;
+    renamingId = null;
+    editingDepartureId = null;
+    hideHeat();
+    // An import is also the way back from a saved file that could not be
+    // read, so saving resumes once the user has chosen what to keep.
+    notice = "";
+    loaded = true;
+    tick().then(() => map.fitAll());
+  }
+
   function removeDestination(id: string) {
     destinations = destinations.filter((d) => d.id !== id);
     if (selectedId === id) selectedId = null;
@@ -1047,6 +1065,11 @@
       {:else}
         <span title="Times come from OpenStreetMap.">Driving times don't include traffic.</span>
       {/if}
+      <LocationsTransfer
+        current={() =>
+          $state.snapshot({ starts, activeStartId: active?.id ?? null, destinations })}
+        onimport={applyImport}
+      />
       <span class="cache">
         {#if confirmingClear}
           Delete all saved times? They will be fetched again, which can be slow.
