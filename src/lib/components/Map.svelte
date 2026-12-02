@@ -299,7 +299,10 @@
      parks green). Routes, pins and the heatmap are in other panes and keep
      their true colours. */
   @media (prefers-color-scheme: dark) {
-    .map :global(.leaflet-container) {
+    /* The map element is itself the Leaflet container. Its background shows
+       wherever tiles have not loaded yet, such as while zooming out, so it
+       must be dark too, not Leaflet's light grey. */
+    .map {
       background: #1b2128;
     }
     .map :global(.leaflet-tile-pane) {
